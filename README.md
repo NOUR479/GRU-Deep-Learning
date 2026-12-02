@@ -1,344 +1,181 @@
-#  GRU Temperature Forecasting
-
-A Deep Learning project for **temperature time-series forecasting using a Gated Recurrent Unit (GRU)** network with TensorFlow/Keras.
-
-The goal of this project is to understand how recurrent neural networks process sequential data and how a GRU can learn temporal patterns to predict future temperature values.
-
+GRU Temperature Forecasting
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![TensorFlow](https://img.shields.io/badge/TensorFlow-Keras-FF6F00?logo=tensorflow&logoColor=white)
+![Jupyter](https://img.shields.io/badge/Jupyter-Notebook-F37626?logo=jupyter&logoColor=white)
+Univariate temperature time-series forecasting with a Gated Recurrent Unit (GRU) network, implemented in TensorFlow/Keras. The project covers the full workflow of a sequence-modelling task: windowing, chronological splitting, normalization, training, evaluation against a naive baseline, and error analysis.
+> **Author:** Nourelhouda Louhichi, Software Engineering student, ISSAT Sousse (Tunisia)
 ---
-
-## Project Overview
-
-Temperature is a time-dependent variable: the current value can depend on previous observations.
-
-In this project, a **GRU neural network** is trained to predict the next temperature value based on a fixed number of previous observations.
-
-The project covers:
-
-- Time-series preprocessing
-- Sliding-window creation
-- Data normalization
-- GRU architecture
-- Model training with Adam
-- Prediction and evaluation
-- Comparison with a simple baseline
-- Visualization of predictions
-
+Table of Contents
+Objectives
+Method
+Model
+Evaluation Protocol
+Results
+Hyperparameters
+GRU in Context
+Repository Structure
+Getting Started (Terminal)
+Limitations and Future Work
 ---
-
-## Why GRU?
-
-A standard neural network does not naturally handle sequential dependencies.
-
-A GRU is a type of **Recurrent Neural Network (RNN)** designed to process sequences while maintaining a hidden state.
-
-The GRU uses two main gates:
-
-- **Update gate**: controls how much previous information should be kept.
-- **Reset gate**: controls how much previous information should be used when creating new information.
-
-This allows the model to retain useful temporal information while avoiding some of the limitations of traditional RNNs, such as vanishing gradients.
-
----
-
-## Model Architecture
-
-The main model uses a simple architecture:
-
+1. Objectives
+Understand how a recurrent network processes sequential data through a hidden state.
+Implement a GRU forecaster end to end, from raw series to evaluated predictions.
+Quantify the model's value by comparing it to a naive baseline, not only by reporting absolute errors.
+Task. Given the last W = 30 observations of temperature, predict the next value:
 ```text
-Input Sequence
-      ↓
-   GRU(32)
-      ↓
-   Dense(1)
-      ↓
-Temperature Prediction
+(y[t-29], ..., y[t-1], y[t])  ->  y[t+1]
 ```
-
-### Main configuration
-
-| Parameter    |        Value | Description                                 |
-| ------------ | -----------: | ------------------------------------------- |
-| GRU units    |           32 | Size of the hidden representation           |
-| Window size  |           30 | Number of previous time steps used as input |
-| Output units |            1 | One temperature prediction                  |
-| Optimizer    |         Adam | Optimization algorithm                      |
-| Loss         |          MSE | Mean Squared Error                          |
-| Metric       |          MAE | Mean Absolute Error                         |
-| Scaling      | MinMaxScaler | Normalization of the data                   |
-
 ---
-
-## Data Preparation
-
-The time series is transformed into supervised learning samples using a **sliding window**.
-
-For example, with a window size of 30:
-
+2. Method
+2.1 Supervised framing with a sliding window
+The series is converted into supervised samples with a sliding window of size 30:
 ```text
-[t1, t2, t3, ..., t30] → t31
-[t2, t3, t4, ..., t31] → t32
-[t3, t4, t5, ..., t32] → t33
+[t1, t2, t3, ..., t30] -> t31
+[t2, t3, t4, ..., t31] -> t32
+[t3, t4, t5, ..., t32] -> t33
 ```
-
-The model therefore receives the previous 30 observations and learns to predict the next one.
-
-The dataset is split chronologically into training and testing sets to respect the temporal structure of the data.
-
+Each input has shape `(window_size, n_features)` = `(30, 1)`.
+2.2 Chronological split
+The data is split in time order (earlier data for training, later data for testing). A random split is not used: it would let the model see future values during training and inflate the test score.
+2.3 Normalization
+Features are scaled with `MinMaxScaler`. The scaler must be fitted on the training set only and then applied to the test set, otherwise test statistics leak into training. Predictions are inverse-transformed before computing errors so that metrics are expressed in the original unit (°C).
 ---
-
-## Training
-
-The model is trained using the **Adam optimizer**.
-
-Adam updates the network weights based on the gradients calculated from the loss function.
-
-The loss function used in this project is **Mean Squared Error (MSE)**:
-
+3. Model
 ```text
-MSE = average((y_true - y_pred)²)
+Input (30, 1)
+     |
+  GRU(32)
+     |
+  Dense(1)
+     |
+Temperature prediction
 ```
-
-The **Mean Absolute Error (MAE)** is also used as an evaluation metric:
-
-```text
-MAE = average(|y_true - y_pred|)
-```
-
+Component	Value	Role
+GRU units	32	Dimension of the hidden state
+Window size	30	Number of past time steps given as input
+Output layer	Dense(1)	One-step-ahead regression
+Optimizer	Adam	Adaptive gradient-based optimization
+Loss	MSE	Training objective
+Metric	MAE	Monitored during training
+Scaling	MinMaxScaler	Normalization of inputs and targets
+For a univariate input and the default Keras implementation (`reset_after=True`), the model has 3,393 trainable parameters: 3,360 in the GRU layer and 33 in the Dense layer. Verify with `model.summary()`.
+GRU cell
+At each time step t, the cell updates its hidden state h with two gates (biases omitted, Keras convention):
+$$z_t = \sigma(W_z x_t + U_z h_{t-1}) \quad \text{(update gate)}$$
+$$r_t = \sigma(W_r x_t + U_r h_{t-1}) \quad \text{(reset gate)}$$
+$$\tilde{h}t = \tanh\big(W_h x_t + r_t \odot (U_h h{t-1})\big) \quad \text{(candidate state)}$$
+$$h_t = z_t \odot h_{t-1} + (1 - z_t) \odot \tilde{h}_t$$
+Update gate z: how much of the previous state is kept.
+Reset gate r: how much of the past is used to build the candidate.
+Some references swap the role of z and 1 - z; the two forms are equivalent.
+The additive path through `z ⊙ h_{t-1}` lets gradients flow across many steps, which mitigates the vanishing-gradient problem of simple RNNs (it does not eliminate it).
 ---
-
-## Evaluation
-
-The model predictions are evaluated using:
-
-- **MSE** — measures the average squared prediction error.
-- **MAE** — measures the average absolute prediction error.
-- **RMSE** — gives the error in the same unit as the temperature.
-- **Baseline comparison** — compares the GRU against a simple prediction strategy.
-
-A visualization is also used to compare:
-
-```text
-Actual Temperature
-        vs
-Predicted Temperature
-```
-
-This makes it possible to visually assess whether the GRU successfully follows the temporal evolution of the temperature.
-
+4. Evaluation Protocol
+Metrics are computed on the test set, in the original unit:
+Metric	Definition	Interpretation
+MAE	`mean(abs(y_true - y_pred))`	Average error in °C, robust to outliers
+MSE	`mean((y_true - y_pred)^2)`	Penalizes large errors
+RMSE	`sqrt(MSE)`	Error in °C, sensitive to large deviations
+Baseline. A naive forecaster (for example persistence, `y_hat[t+1] = y[t]`) is evaluated on the same test set. A forecasting model is only useful if it clearly beats this reference, so every GRU result is reported relative to it.
+Visual check. Actual vs. predicted temperature is plotted over the test period to inspect whether the model follows trends and where it fails (typically on abrupt changes).
 ---
-
-## Expected Results
-
-A successful model should be able to reproduce the main trends and variations of the temperature time series.
-
-The prediction curve should generally follow the actual temperature curve, although some differences may appear, especially during sudden changes.
-
-The model's performance depends on factors such as:
-
-- Window size
-- Number of GRU units
-- Learning rate
-- Number of training epochs
-- Data quality
-- Amount of training data
-
+5. Results
+Run the notebook and report the values here.
+Model	MAE (°C)	RMSE (°C)
+Naive baseline	-	-
+GRU (32 units)	-	-
+Expected behaviour: the predicted curve follows the main trend and the daily/seasonal pattern, with larger errors during sudden changes. Performance depends on the window size, the number of units, the learning rate, the number of epochs, and the quantity and quality of the data.
 ---
-
-## Important Hyperparameters
-
-Several hyperparameters can influence the performance of a GRU model.
-
-### `hidden_size / units`
-
-Controls the size of the GRU's internal representation.
-
-```python
-GRU(32)
-```
-
-A value that is too small may limit the model's capacity, while a very large value can increase computation and overfitting risk.
-
-### `window_size`
-
-Controls how much historical information is provided to the model.
-
-```python
-window_size = 30
-```
-
-A larger window provides more historical context but also increases the complexity of the input sequence.
-
-### `learning_rate`
-
-Controls the size of the weight updates during training.
-
-A learning rate that is too high can make training unstable, while a very small learning rate can make training slow.
-
-### `epochs`
-
-Defines how many times the model processes the training dataset.
-
-### `batch_size`
-
-Defines how many training samples are processed before updating the model parameters.
-
+6. Hyperparameters
+Parameter	Current	Effect
+`units`	32	Capacity of the hidden state. Too small: underfitting. Too large: overfitting, more compute.
+`window_size`	30	Amount of history. Larger gives more context but a longer sequence to model.
+`learning_rate`	Adam default	Too high: unstable training. Too low: slow convergence.
+`epochs`	-	Number of passes over the training set. Use early stopping to avoid overfitting.
+`batch_size`	-	Samples per weight update. Trades gradient noise against speed and memory.
 ---
-
-## GRU vs Traditional RNN
-
-| Feature                | Simple RNN     | GRU            |
-| ---------------------- | -------------- | -------------- |
-| Hidden state           | ✅             | ✅             |
-| Gates                  | ❌             | ✅             |
-| Update gate            | ❌             | ✅             |
-| Reset gate             | ❌             | ✅             |
-| Long-term dependencies | More difficult | Better handled |
-| Complexity             | Lower          | Moderate       |
-
+7. GRU in Context
+GRU vs. simple RNN
+Feature	Simple RNN	GRU
+Hidden state	Yes	Yes
+Gates	No	Update, reset
+Long-term dependencies	Hard to learn	Better handled
+Complexity	Lower	Moderate
+GRU vs. LSTM
+Feature	GRU	LSTM
+Gates	2 (update, reset)	3 (input, forget, output)
+Cell state	No	Yes
+Parameters	Fewer (about 25% less)	More
+Training speed	Often faster	Often slower
+The GRU is a good default when a lighter recurrent model is wanted and the sequences are not extremely long.
 ---
-
-## GRU vs LSTM
-
-GRU and LSTM are both gated recurrent architectures.
-
-| Feature          | GRU                  | LSTM                          |
-| ---------------- | -------------------- | ----------------------------- |
-| Update mechanism | Update + Reset gates | Input + Forget + Output gates |
-| Cell state       | ❌                   | ✅                            |
-| Hidden state     | ✅                   | ✅                            |
-| Number of gates  | 2                    | 3                             |
-| Complexity       | Lower                | Higher                        |
-| Training speed   | Often faster         | Often slower                  |
-
-GRU is therefore an interesting choice when we want a recurrent model that is simpler than LSTM while still being able to capture temporal dependencies.
-
----
-
-## Technologies
-
-- **Python**
-- **TensorFlow / Keras**
-- **NumPy**
-- **Pandas**
-- **Scikit-learn**
-- **Matplotlib**
-- **Jupyter Notebook**
-
----
-
-## Project Structure
-
+8. Repository Structure
 ```text
 GRU-Deep-Learning/
-│
-├── GRU_debutant_notebook.ipynb
-├── gru_explique.py
+├── GRU_debutant_notebook.ipynb     # Main notebook: data, training, evaluation
+├── gru_explique.py                 # Script explaining the GRU step by step
 ├── README.md
-│
 └── presentation/
     ├── Presentation_GRU_10_minutes.pptx
     └── Script_oral_GRU.md
 ```
-
 ---
-
-## How to Run
-
-### 1. Clone the repository
-
+9. Getting Started (Terminal)
+Requirements: Python 3.10 to 3.12 recommended (check the TensorFlow compatibility matrix for your version), `pip`, `git`.
+9.1 Clone
 ```bash
 git clone https://github.com/NOUR479/GRU-Deep-Learning.git
 cd GRU-Deep-Learning
 ```
-
-### 2. Create a virtual environment
-
+9.2 Create and activate a virtual environment
 ```bash
 python -m venv .venv
 ```
-
-### 3. Activate the environment
-
-On Windows:
-
+Shell	Activation command
+Windows PowerShell	`.venv\Scripts\Activate.ps1`
+Windows CMD	`.venv\Scripts\activate.bat`
+Git Bash	`source .venv/Scripts/activate`
+Linux / macOS	`source .venv/bin/activate`
+9.3 Install dependencies
 ```bash
-source .venv/Scripts/activate
-```
-
-### 4. Install dependencies
-
-```bash
+python -m pip install --upgrade pip
 pip install tensorflow numpy pandas matplotlib scikit-learn jupyter ipykernel
 ```
-
-### 5. Launch Jupyter
-
+To make the environment reproducible, pin the versions once everything works:
 ```bash
-jupyter notebook
+pip freeze > requirements.txt
+pip install -r requirements.txt   # on another machine
 ```
-
-Then open:
-
-```text
-GRU_debutant_notebook.ipynb
+9.4 Run
+Interactive:
+```bash
+jupyter notebook GRU_debutant_notebook.ipynb
 ```
-
-You can also open the notebook directly in **Visual Studio Code** and select the `.venv` Python environment as the kernel.
-
+Non-interactive (execute the notebook from the terminal and save the output):
+```bash
+jupyter nbconvert --to notebook --execute GRU_debutant_notebook.ipynb --output executed.ipynb
+```
+Explanatory script:
+```bash
+python gru_explique.py
+```
+The notebook can also be opened in Visual Studio Code by selecting the `.venv` interpreter as the kernel.
 ---
-
-##  Key Concepts Learned
-
-Through this project, I explored:
-
-- Recurrent Neural Networks
-- GRU architecture
-- Hidden states
-- Update and reset gates
-- Time-series forecasting
-- Sliding windows
-- Data normalization
-- Adam optimization
-- MSE, MAE and RMSE
-- Overfitting
-- Hyperparameter tuning
-- Model evaluation
-
+10. Limitations and Future Work
+Limitations
+Univariate input: only past temperature is used, no pressure, humidity, wind or calendar features.
+One-step-ahead prediction: the horizon is a single time step.
+Point forecasts only: no uncertainty estimate.
+Possible extensions
+Multivariate inputs (humidity, pressure, wind, time-of-day and seasonal encodings).
+Multi-step forecasting (several hours or days ahead).
+Comparison with LSTM and simple RNN under identical conditions.
+Hyperparameter search (window size, units, learning rate) with a validation set.
+Regularization: dropout, stacked GRU layers, early stopping.
+A real-world weather dataset and a deployment as a web service.
 ---
-
-##  Future Improvements
-
-Possible extensions include:
-
-- Experimenting with different window sizes
-- Comparing GRU with LSTM and Simple RNN
-- Hyperparameter optimization
-- Adding dropout
-- Testing multiple GRU layers
-- Using a real-world weather dataset
-- Multi-step temperature forecasting
-- Forecasting several hours or days ahead
-- Deploying the model as a web application
-
----
-
-##  Author
-
-**Nourelhouda Louhichi**
-
-Software Engineering Student — ISSAT Sousse, Tunisia
-
-Interested in:
-
-- Artificial Intelligence
-- Deep Learning
-- LLM Applications
-- RAG
-- Software Engineering
-- Full-Stack Development
-
----
-
-##  Project Goal
-
-This project was developed as a practical introduction to **Deep Learning for time-series forecasting**, with a particular focus on understanding how **GRU networks learn temporal dependencies and use historical observations to predict future values**.
+Technologies
+Python, TensorFlow/Keras, NumPy, Pandas, Scikit-learn, Matplotlib, Jupyter.
+Contact
+Nourelhouda Louhichi, Software Engineering student, ISSAT Sousse (Tunisia).
+Interests: Artificial Intelligence, Deep Learning, LLM applications, RAG, Full-Stack Development.
